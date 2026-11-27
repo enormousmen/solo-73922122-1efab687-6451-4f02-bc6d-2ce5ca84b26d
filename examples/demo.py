@@ -7,6 +7,9 @@
   2. 跨换代发送：换代前排队 RA，换代后 flush，发送时采用新首选前缀，
      旧前缀只通告剩余有效期
   3. 旧路由到期：推进虚拟时钟到承诺最晚时刻，旧源地址撤路，新源地址不受影响
+  4. 终端复盘（只读）：晚收到通告时逐段回放源前缀/出站上联，
+     区分“没地址可用(no_valid_address)”与“有地址但无出站路由
+     (no_outbound_route)”两种断网原因
 
 用法：
   python3 examples/demo.py                      # 默认 http://127.0.0.1:8000
@@ -307,6 +310,121 @@ def main() -> int:
     _, events = api.call("GET", "/api/events")
     withdrawals = [e for e in events["events"] if e["type"] == "route_withdrawn"]
     check("事件流中恰有一条 route_withdrawn", len(withdrawals) == 1)
+
+    # ------------------------------------------------------------------ #
+    section("场景 4：终端复盘（只读）——晚收到通告，逐段定位断网时刻与原因")
+    # ------------------------------------------------------------------ #
+    api.call("POST", "/api/demo/reset")
+    api.call("POST", "/api/clock/advance", {"to": 100})
+    _, ra2 = api.call("POST", "/api/ra/send", {"note": "换代前照常 RA"})
+    check("换代前 RA 序号为 2", ra2["advertisement"]["sequence"] == 2)
+    _, resp = api.call(
+        "POST",
+        "/api/renumbering",
+        {
+            "new_prefix": NEW,
+            "new_uplink": BETA,
+            "valid_lifetime_seconds": 7200,
+            "preferred_lifetime_seconds": 3600,
+        },
+    )
+    oid = resp["order"]["id"]
+    api.call("POST", "/api/clock/advance", {"to": 200})
+    api.call("POST", f"/api/renumbering/{oid}/complete")
+    _, ra3 = api.call("POST", "/api/ra/send", {"note": "换代后 RA"})
+    check("换代后 RA 序号为 3", ra3["advertisement"]["sequence"] == 3)
+    api.call("POST", "/api/clock/advance", {"to": 90_000})
+
+    # 终端晚收：两条 RA 都在 t=300 才收到（同秒，按输入顺序处理）
+    status, replay = api.call(
+        "POST",
+        "/api/terminal/replay",
+        {
+            "start_seconds": 0,
+            "end_seconds": 90_000,
+            "receptions": [
+                {"sequence": 2, "received_at": 300},
+                {"sequence": 3, "received_at": 300},
+            ],
+        },
+    )
+    check("复盘接口返回 200", status == 200, str(replay))
+    show("晚收通告的逐段复盘结果", replay)
+    check("换代时刻回显为 200", replay["cutover_at"] == 200)
+    check("旧路由保留截止回显为 86500", replay["old_route_deadline"] == 86500)
+
+    timeline = [
+        (
+            s["start_seconds"],
+            s["end_seconds"],
+            s["status"],
+            s["source_prefix"],
+            s["uplink"],
+            s["reason"],
+        )
+        for s in replay["segments"]
+    ]
+    check(
+        "分段：无址 -> 新前缀在线 -> 旧前缀在线 -> 有址无路 -> 无址",
+        timeline
+        == [
+            (0, 300, "offline", None, None, "no_valid_address"),
+            (300, 3900, "online", NEW, BETA, None),
+            (3900, 86500, "online", OLD, ALPHA, None),
+            (86500, 86600, "offline", OLD, None, "no_outbound_route"),
+            (86600, 90_000, "offline", None, None, "no_valid_address"),
+        ],
+        str(timeline),
+    )
+    check(
+        "断网时长合计 3800s（300 无址 + 100 有址无路 + 3400 无址）",
+        replay["summary"]["offline_seconds"] == 3800,
+        str(replay["summary"]),
+    )
+    check(
+        "同秒收包按输入顺序：seq3 后新前缀为首选，首段在线走 NEW/beta",
+        timeline[1][3] == NEW and timeline[1][4] == BETA,
+    )
+
+    # 只读保证
+    clock_before, _ = api.call("GET", "/api/clock")
+    api.call(
+        "POST",
+        "/api/terminal/replay",
+        {
+            "start_seconds": 0,
+            "end_seconds": 90_000,
+            "receptions": [{"sequence": 2, "received_at": 300}],
+        },
+    )
+    clock_after, _ = api.call("GET", "/api/clock")
+    check("复盘不推进虚拟时钟（只读）", clock_before == clock_after)
+
+    # 输入校验
+    status, bad = api.call(
+        "POST",
+        "/api/terminal/replay",
+        {
+            "start_seconds": 0,
+            "end_seconds": 90_000,
+            "receptions": [{"sequence": 3, "received_at": 0}],
+        },
+    )
+    check(
+        "收包早于发包被 422 拒绝", status == 422 and bad["error"]["code"] == "received_before_sent"
+    )
+    status, bad = api.call(
+        "POST",
+        "/api/terminal/replay",
+        {
+            "start_seconds": 0,
+            "end_seconds": 90_000,
+            "receptions": [{"sequence": 99, "received_at": 300}],
+        },
+    )
+    check(
+        "未知通告序号被 422 拒绝", status == 422 and bad["error"]["code"] == "unknown_advertisement"
+    )
 
     # ------------------------------------------------------------------ #
     print("\n" + "#" * 78)

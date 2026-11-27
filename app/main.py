@@ -20,7 +20,9 @@ from .schemas import (
     RenumberingRequest,
     SendRequest,
     SourceQuery,
+    TerminalReplayRequest,
 )
+from .terminal import replay_terminal
 
 app = FastAPI(
     title="IPv6 前缀换代 / 旧地址延续出网演练",
@@ -73,6 +75,7 @@ def root() -> dict[str, Any]:
             "list_advertisements": "GET /api/advertisements",
             "query_by_source": "GET /api/routes/query?source=...",
             "query_by_source_post": "POST /api/routes/query",
+            "terminal_replay": "POST /api/terminal/replay",
             "routes": "GET /api/routes",
             "events": "GET /api/events",
         },
@@ -141,6 +144,20 @@ def query_route_by_source(
 @app.post("/api/routes/query", tags=["routes"])
 def query_route_by_source_post(req: SourceQuery) -> dict[str, Any]:
     return store.query_source(req.source)
+
+
+# ---------------------------------------------------------------------- #
+# 终端侧复盘（只读）：收包 -> 前缀期限 -> 选源 -> 出站可用性，逐段返回
+# ---------------------------------------------------------------------- #
+@app.post("/api/terminal/replay", tags=["terminal"])
+def terminal_replay(req: TerminalReplayRequest) -> dict[str, Any]:
+    """只读复盘：不推进时钟、不写状态，按收包记录回放终端何时在线/断网。"""
+    return replay_terminal(
+        store,
+        start=req.start_seconds,
+        end=req.end_seconds,
+        receptions=[r.model_dump() for r in req.receptions],
+    )
 
 
 # ---------------------------------------------------------------------- #

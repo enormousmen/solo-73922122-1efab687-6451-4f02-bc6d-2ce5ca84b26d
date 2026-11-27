@@ -88,4 +88,36 @@ run "新源地址：仍走 uplink-beta" \
   GET "/api/routes/query?source=2001:db8:20:2::1234"
 run "查看事件流" GET /api/events
 
+# ---------------------------------------------------------------------------
+line "场景 4：终端复盘（只读）——晚收到通告时何时断网、断网原因"
+run "重置" POST /api/demo/reset
+run "时钟到 t=100，发一条换代前照常 RA（seq=2）" POST /api/clock/advance '{"to":100}'
+run "发 RA seq=2" POST /api/ra/send '{"note":"换代前照常 RA"}'
+run "提交新工单" POST /api/renumbering \
+  '{"new_prefix":"2001:db8:20:2::/64","new_uplink":"uplink-beta",
+    "valid_lifetime_seconds":7200,"preferred_lifetime_seconds":3600}'
+run "时钟到 t=200 并完成换代" POST /api/clock/advance '{"to":200}'
+run "完成安装" POST /api/renumbering/rn-1/complete
+run "发换代后 RA（seq=3，新前缀首选 + 旧前缀弃用截断）" POST /api/ra/send \
+  '{"note":"换代后 RA"}'
+run "时钟推到 t=90000（旧路由已于 86500 撤回）" POST /api/clock/advance '{"to":90000}'
+
+# 终端晚收：seq2/seq3 都在 t=300 才收到（同秒，按数组顺序处理）
+run "终端复盘：两条通告都晚收到，逐段返回源前缀/上联与断网原因" \
+  POST /api/terminal/replay '{
+    "start_seconds":0,
+    "end_seconds":90000,
+    "receptions":[
+      {"sequence":2,"received_at":300},
+      {"sequence":3,"received_at":300}
+    ]
+  }'
+
+run "复盘是只读的：时钟与状态不变" GET /api/clock
+
+run "校验：收包早于发包 -> 422 received_before_sent" \
+  POST /api/terminal/replay '{
+    "start_seconds":0,"end_seconds":90000,
+    "receptions":[{"sequence":3,"received_at":0}]}'
+
 line "完成。交互式文档：$BASE_URL/docs"

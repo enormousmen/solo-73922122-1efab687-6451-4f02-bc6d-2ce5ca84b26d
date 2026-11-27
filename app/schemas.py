@@ -77,3 +77,41 @@ class SourceQuery(BaseModel):
     source: str = Field(
         ..., description="要查询出站上联的 IPv6 源地址", examples=["2001:db8:10:1::23"]
     )
+
+
+class TerminalReception(BaseModel):
+    sequence: int = Field(
+        ...,
+        ge=1,
+        description="终端收到的 RA 通告序号（必须是本轮已发送 RA 的 sequence）",
+        examples=[2],
+    )
+    received_at: int = Field(
+        ...,
+        ge=0,
+        description="终端接收该 RA 的虚拟时刻（秒），不得早于该 RA 的 sent_at",
+        examples=[300],
+    )
+
+
+class TerminalReplayRequest(BaseModel):
+    start_seconds: int = Field(
+        ...,
+        ge=0,
+        description="复盘起点（含），虚拟整数秒；区间前的收包也会计入终端状态",
+        examples=[0],
+    )
+    end_seconds: int = Field(
+        ...,
+        ge=1,
+        description="复盘终点（不含），不得超过当前虚拟时间",
+        examples=[90000],
+    )
+    receptions: list[TerminalReception] = Field(
+        ...,
+        min_length=1,
+        description=(
+            "终端收包记录；同一序号只能出现一次，同秒多条按数组顺序处理，"
+            "收到条目后以收包时刻 + 条目中的 preferred/valid 寿命更新前缀期限"
+        ),
+    )

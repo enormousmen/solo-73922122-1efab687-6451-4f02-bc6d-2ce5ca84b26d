@@ -1,4 +1,4 @@
-API 已就绪：http://127.0.0.1:8000
+API 已就绪：http://127.0.0.1:8001
 
 ==============================================================================
 场景 0：预置局域网、原前缀与基线 RA
@@ -171,6 +171,154 @@ API 已就绪：http://127.0.0.1:8000
   [PASS] 撤路后 RA 不再包含旧前缀
   [PASS] 事件流中恰有一条 route_withdrawn
 
+==============================================================================
+场景 4：终端复盘（只读）——晚收到通告，逐段定位断网时刻与原因
+==============================================================================
+  [PASS] 换代前 RA 序号为 2
+  [PASS] 换代后 RA 序号为 3
+  [PASS] 复盘接口返回 200
+
+--- 晚收通告的逐段复盘结果 ---
+{
+  "query": {
+    "start_seconds": 0,
+    "end_seconds": 90000,
+    "receptions": [
+      {
+        "sequence": 2,
+        "received_at": 300
+      },
+      {
+        "sequence": 3,
+        "received_at": 300
+      }
+    ]
+  },
+  "clock": {
+    "now_seconds": 90000,
+    "now_iso": "2026-01-02T01:00:00+00:00",
+    "epoch_iso": "2026-01-01T00:00:00+00:00"
+  },
+  "cutover_at": 200,
+  "cutover_at_iso": "2026-01-01T00:03:20+00:00",
+  "old_route_deadline": 86500,
+  "old_route_deadline_iso": "2026-01-02T00:01:40+00:00",
+  "receptions_processed": [
+    {
+      "sequence": 2,
+      "sent_at": 100,
+      "sent_at_iso": "2026-01-01T00:01:40+00:00",
+      "received_at": 300,
+      "received_at_iso": "2026-01-01T00:05:00+00:00",
+      "delay_seconds": 200
+    },
+    {
+      "sequence": 3,
+      "sent_at": 200,
+      "sent_at_iso": "2026-01-01T00:03:20+00:00",
+      "received_at": 300,
+      "received_at_iso": "2026-01-01T00:05:00+00:00",
+      "delay_seconds": 100
+    }
+  ],
+  "known_prefixes_at_end": [
+    {
+      "prefix": "2001:db8:10:1::/64",
+      "valid_until": 86600,
+      "preferred_until": 300,
+      "updated_at": 300,
+      "uplink": "uplink-alpha",
+      "valid_at_end": false,
+      "preferred_at_end": false
+    },
+    {
+      "prefix": "2001:db8:20:2::/64",
+      "valid_until": 7500,
+      "preferred_until": 3900,
+      "updated_at": 300,
+      "uplink": "uplink-beta",
+      "valid_at_end": false,
+      "preferred_at_end": false
+    }
+  ],
+  "segments": [
+    {
+      "start_seconds": 0,
+      "end_seconds": 300,
+      "start_iso": "2026-01-01T00:00:00+00:00",
+      "end_iso": "2026-01-01T00:05:00+00:00",
+      "source_prefix": null,
+      "uplink": null,
+      "status": "offline",
+      "reason": "no_valid_address",
+      "reason_message": "终端在该时刻没有任何有效地址：尚未收到通告条目，或已知前缀均已超过有效寿命（valid lifetime）。",
+      "route_state": null
+    },
+    {
+      "start_seconds": 300,
+      "end_seconds": 3900,
+      "start_iso": "2026-01-01T00:05:00+00:00",
+      "end_iso": "2026-01-01T01:05:00+00:00",
+      "source_prefix": "2001:db8:20:2::/64",
+      "uplink": "uplink-beta",
+      "status": "online",
+      "reason": null,
+      "reason_message": null,
+      "route_state": "active"
+    },
+    {
+      "start_seconds": 3900,
+      "end_seconds": 86500,
+      "start_iso": "2026-01-01T01:05:00+00:00",
+      "end_iso": "2026-01-02T00:01:40+00:00",
+      "source_prefix": "2001:db8:10:1::/64",
+      "uplink": "uplink-alpha",
+      "status": "online",
+      "reason": null,
+      "reason_message": null,
+      "route_state": "retained"
+    },
+    {
+      "start_seconds": 86500,
+      "end_seconds": 86600,
+      "start_iso": "2026-01-02T00:01:40+00:00",
+      "end_iso": "2026-01-02T00:03:20+00:00",
+      "source_prefix": "2001:db8:10:1::/64",
+      "uplink": null,
+      "status": "offline",
+      "reason": "no_outbound_route",
+      "reason_message": "选中的源前缀 2001:db8:10:1::/64 在该时刻没有出站路由（路由状态 withdrawn）；按规则选定后不因无路由改选。",
+      "route_state": "withdrawn"
+    },
+    {
+      "start_seconds": 86600,
+      "end_seconds": 90000,
+      "start_iso": "2026-01-02T00:03:20+00:00",
+      "end_iso": "2026-01-02T01:00:00+00:00",
+      "source_prefix": null,
+      "uplink": null,
+      "status": "offline",
+      "reason": "no_valid_address",
+      "reason_message": "终端在该时刻没有任何有效地址：尚未收到通告条目，或已知前缀均已超过有效寿命（valid lifetime）。",
+      "route_state": null
+    }
+  ],
+  "summary": {
+    "interval_seconds": 90000,
+    "online_seconds": 86200,
+    "offline_seconds": 3800,
+    "segment_count": 5
+  }
+}
+  [PASS] 换代时刻回显为 200
+  [PASS] 旧路由保留截止回显为 86500
+  [PASS] 分段：无址 -> 新前缀在线 -> 旧前缀在线 -> 有址无路 -> 无址
+  [PASS] 断网时长合计 3800s（300 无址 + 100 有址无路 + 3400 无址）
+  [PASS] 同秒收包按输入顺序：seq3 后新前缀为首选，首段在线走 NEW/beta
+  [PASS] 复盘不推进虚拟时钟（只读）
+  [PASS] 收包早于发包被 422 拒绝
+  [PASS] 未知通告序号被 422 拒绝
+
 ##############################################################################
-演示完成：27 项断言通过，0 项失败
+演示完成：38 项断言通过，0 项失败
 ##############################################################################
